@@ -1,0 +1,19 @@
+# видео
+video/
+
+# веса моделей
+*.pt
+*.pth
+weights/
+
+# GroundingDINO (клонировать вручную по инструкции)
+GroundingDINO/
+
+# окружение
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# служебное
+.claude/
