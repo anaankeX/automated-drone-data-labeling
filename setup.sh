@@ -71,8 +71,8 @@ if [ ! -f "$PATCH_TARGET" ]; then
     fail "Файл $PATCH_TARGET не найден"
 fi
 
-# проверяем — уже запатчен?
-if grep -q "_C_AVAILABLE" "$PATCH_TARGET"; then
+# проверяем — наш патч уже применён (ищем именно нашу строку с and _C_AVAILABLE)
+if grep -q "value.is_cuda and _C_AVAILABLE" "$PATCH_TARGET"; then
     ok "Патч уже применён"
 else
     python - <<'PYEOF'
@@ -81,28 +81,48 @@ from pathlib import Path
 path = Path("GroundingDINO/groundingdino/models/GroundingDINO/ms_deform_attn.py")
 text = path.read_text()
 
-# 1. Заменяем прямой импорт _C на try/except
+# Откатываем файл к чистому состоянию если патч был применён частично
+# (на случай если _C_AVAILABLE уже есть но без нашей логики)
+import subprocess, sys
+result = subprocess.run(
+    ["git", "show", "HEAD:groundingdino/models/GroundingDINO/ms_deform_attn.py"],
+    cwd="GroundingDINO", capture_output=True, text=True
+)
+if result.returncode == 0:
+    text = result.stdout
+
+# 1. Ищем импорт _C в любом виде и заменяем весь блок
+import re
+# убираем существующий try/except вокруг _C если есть
+text = re.sub(
+    r'try:\s*\n\s*from groundingdino import _C.*?(?=\n\S)',
+    'from groundingdino import _C',
+    text, flags=re.DOTALL
+)
+
+# 2. Вставляем наш патч
 old = "from groundingdino import _C"
 new = (
     "try:\n"
     "    from groundingdino import _C\n"
     "    _C_AVAILABLE = True\n"
-    "except:\n"
+    "except Exception:\n"
     "    _C_AVAILABLE = False\n"
     '    warnings.warn("Failed to load custom C++ ops. Running on CPU mode Only!")'
 )
 if old not in text:
-    print("  WARN: строка импорта _C не найдена, патч пропущен")
-else:
-    text = text.replace(old, new)
+    print("  WARN: импорт _C не найден, патч пропущен")
+    sys.exit(0)
 
-    # 2. Добавляем проверку _C_AVAILABLE в условие CUDA
-    old2 = "if torch.cuda.is_available() and value.is_cuda:"
-    new2 = "if torch.cuda.is_available() and value.is_cuda and _C_AVAILABLE:"
-    text = text.replace(old2, new2)
+text = text.replace(old, new)
 
-    path.write_text(text)
-    print("  Патч применён")
+# 3. Добавляем проверку _C_AVAILABLE в условие CUDA
+old2 = "if torch.cuda.is_available() and value.is_cuda:"
+new2 = "if torch.cuda.is_available() and value.is_cuda and _C_AVAILABLE:"
+text = text.replace(old2, new2)
+
+path.write_text(text)
+print("  Патч применён")
 PYEOF
     ok "Патч применён"
 fi
